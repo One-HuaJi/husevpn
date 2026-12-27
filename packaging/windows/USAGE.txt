@@ -1,0 +1,17 @@
+湘科院小助手 · HUSE VPN v0.0.1（com.huse.vpn）｜Windows x64
+
+先按发行页的 SHA-256 校验压缩包，再完整解压。
+
+huse-vpn.exe 是命令行工具，不是图形客户端。本版 Windows 仅支持查看帮助和版本，
+不能独立建立连接。在解压目录打开 PowerShell：
+  .\huse-vpn.exe --help
+  .\huse-vpn.exe --version
+
+huse_vpn_ffi.dll 是给 64 位宿主程序加载的 C ABI 库，无需注册。
+连接需宿主有创建网卡、设置路由的权限，并另备可信的 x64 wintun.dll（包内不含）。
+将 wintun.dll 放到宿主 EXE 同目录，或将 HUSE_VPN_WINTUN 设为该 DLL 的完整路径。
+
+宿主调用 huse_vpn_connect 后轮询 huse_vpn_status_json；返回 0 仅表示已受理。
+读取状态或版本后用 huse_vpn_free_string 释放返回的字符串。
+断开调用 huse_vpn_disconnect，退出前调用 huse_vpn_shutdown。
+不要记录密码或原始状态 JSON。接口定义见仓库 ffi/src/lib.rs。

@@ -313,7 +313,7 @@ checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
 name = "huse-vpn-cli"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "huse-vpn-core",
  "rpassword",
@@ -323,7 +323,7 @@ dependencies = [
 
 [[package]]
 name = "huse-vpn-core"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "aes",
  "base64",
@@ -345,7 +345,7 @@ dependencies = [
 
 [[package]]
 name = "huse-vpn-ffi"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "chrono",
  "huse-vpn-core",
@@ -357,7 +357,7 @@ dependencies = [
 
 [[package]]
 name = "huse-vpn-mobile-ffi"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "chrono",
  "huse-vpn-core",

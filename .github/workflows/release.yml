@@ -1,0 +1,122 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.asset }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            asset: huse-vpn-linux-x86_64.tar.gz
+          - runner: windows-latest
+            target: x86_64-pc-windows-msvc
+            asset: huse-vpn-windows-x86_64.zip
+          - runner: macos-latest
+            target: aarch64-apple-darwin
+            asset: huse-vpn-macos-aarch64.tar.gz
+          - runner: macos-latest
+            target: x86_64-apple-darwin
+            asset: huse-vpn-macos-x86_64.tar.gz
+          - runner: ubuntu-latest
+            target: aarch64-linux-android
+            asset: huse-vpn-android-arm64-v8a-jni.tar.gz
+    env:
+      TARGET: ${{ matrix.target }}
+      ASSET: ${{ matrix.asset }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check release tag and install Rust target
+        shell: bash
+        run: |
+          pkg=$(cargo pkgid --locked -p huse-vpn-cli)
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v${pkg##*@}" ]]; then
+            echo "::error::Release tag must match the workspace version (v${pkg##*@})"
+            exit 1
+          fi
+          rustup target add "$TARGET"
+
+      - name: Package Linux or macOS CLI
+        if: runner.os != 'Windows' && matrix.target != 'aarch64-linux-android'
+        shell: bash
+        run: |
+          cargo build --locked --release --target "$TARGET" -p huse-vpn-cli
+          tar -czf "$ASSET" LICENSE README.md -C "target/$TARGET/release" huse-vpn
+
+      - name: Package Windows CLI and FFI
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cargo build --locked --release --target $env:TARGET -p huse-vpn-cli -p huse-vpn-ffi
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $bin = "target/$env:TARGET/release"
+          Compress-Archive -LiteralPath "$bin/huse-vpn.exe", "$bin/huse_vpn_ffi.dll", LICENSE, README.md -DestinationPath $env:ASSET
+
+      - name: Package Android JNI with the runner's NDK
+        if: matrix.target == 'aarch64-linux-android'
+        shell: bash
+        run: |
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android21-clang"
+          cargo build --locked --release --target "$TARGET" -p huse-vpn-mobile-ffi
+          tar -czf "$ASSET" LICENSE -C "target/$TARGET/release" libhuse_vpn_mobile_ffi.so
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-${{ matrix.target }}
+          path: ${{ matrix.asset }}
+          compression-level: 0
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    # Manual branch runs build artifacts without creating a tag or release.
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+
+      - name: Generate checksums
+        working-directory: dist
+        shell: bash
+        run: |
+          shopt -s nullglob
+          packages=(huse-vpn-*.tar.gz huse-vpn-*.zip)
+          if [[ ${#packages[@]} -ne 5 ]]; then
+            echo "::error::Expected five release packages, found ${#packages[@]}"
+            exit 1
+          fi
+          sha256sum "${packages[@]}" > SHA256SUMS
+          sha1sum "${packages[@]}" > SHA1SUMS
+
+      - name: Create or update GitHub Release
+        working-directory: dist
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          assets=(huse-vpn-*.tar.gz huse-vpn-*.zip SHA256SUMS SHA1SUMS)
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "${assets[@]}" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "${assets[@]}" --verify-tag --generate-notes
+          fi

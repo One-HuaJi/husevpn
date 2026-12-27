@@ -1,0 +1,25 @@
+[Unit]
+Description=HUSE VPN campus tunnel
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=exec
+DynamicUser=yes
+EnvironmentFile=-/etc/huse-vpn/env
+# The CLI has no credential-file option. Pass the secret at runtime, never in argv.
+LoadCredentialEncrypted=password.cred:/etc/huse-vpn/password.cred
+ExecStart=:/bin/sh -ec 'HUSE_VPN_PASSWORD=$(/usr/bin/cat "$CREDENTIALS_DIRECTORY/password.cred"); test -n "$HUSE_VPN_PASSWORD"; export HUSE_VPN_PASSWORD; exec /usr/local/bin/huse-vpn'
+CapabilityBoundingSet=CAP_NET_ADMIN
+AmbientCapabilities=CAP_NET_ADMIN
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+DevicePolicy=closed
+DeviceAllow=/dev/net/tun rw
+LimitCORE=0
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
