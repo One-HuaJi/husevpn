@@ -48,7 +48,8 @@ jobs:
           New-Item -ItemType Directory -Force -Path $bundle | Out-Null
           Copy-Item -LiteralPath target/release/huse_vpn_ffi.dll -Destination $bundle
           Push-Location app
-          flutter build windows --release
+          # Flutter 3.44.8's desktop backend quotes TreeShakeIcons; pass an unquoted override to assemble.
+          flutter build windows --release --split-debug-info=build/symbols --tree-shake-icons --dart-define=TreeShakeIcons=true
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Pop-Location
           foreach ($file in "huse_vpn.exe", "huse_vpn_ffi.dll") {
@@ -83,11 +84,16 @@ jobs:
           cargo build --locked --release --target aarch64-linux-android -p huse-vpn-mobile-ffi
           lib=libhuse_vpn_mobile_ffi.so
           install -Dm755 "target/aarch64-linux-android/release/$lib" "app/android/app/src/main/jniLibs/arm64-v8a/$lib"
-          (cd app && flutter build apk --release --target-platform android-arm64)
+          (cd app && flutter build apk --release --target-platform android-arm64 --split-debug-info=build/symbols)
           apk=app/build/app/outputs/flutter-apk/app-release.apk
           cp "$apk" "$ASSET"
           so_tmp="$(mktemp -d)"
           trap 'rm -rf "$so_tmp"' EXIT
+          unzip -Z1 "$ASSET" > "$so_tmp/entries"
+          if grep -E '^lib/(x86_64|armeabi-v7a)/' "$so_tmp/entries"; then
+            echo "::error::Unexpected ABI in arm64 APK"
+            exit 1
+          fi
           unzip -p "$ASSET" "lib/arm64-v8a/$lib" > "$so_tmp/$lib"
           test -s "$so_tmp/$lib" || { echo "::error::Missing $lib in final APK"; exit 1; }
           mapfile -t load_alignments < <(readelf -lW "$so_tmp/$lib" | awk '$1 == "LOAD" { print $NF }')
@@ -130,7 +136,8 @@ jobs:
           cargo build --locked --release -p huse-vpn-cli
           bundle=app/build/linux/x64/release/bundle
           install -Dm755 target/release/huse-vpn "$bundle/huse-vpn"
-          (cd app && flutter build linux --release)
+          # Same Flutter 3.44.8 desktop TreeShakeIcons workaround as Windows.
+          (cd app && flutter build linux --release --split-debug-info=build/symbols --tree-shake-icons --dart-define=TreeShakeIcons=true)
           # app/linux/CMakeLists.txt clears the bundle during installation.
           install -m755 target/release/huse-vpn "$bundle/huse-vpn"
           test -x "$bundle/huse_vpn"

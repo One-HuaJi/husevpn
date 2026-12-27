@@ -27,8 +27,13 @@ android {
 
     sourceSets.getByName("main").jniLibs.setSrcDirs(listOf("src/main/jniLibs"))
 
+    packaging.jniLibs.useLegacyPackaging = true
+    packaging.jniLibs.excludes += listOf("lib/x86_64/**", "lib/armeabi-v7a/**")
+
     buildTypes {
         release {
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             // TODO: Add your own signing config for the release build.
             // Signing with the debug keys for now, so `flutter run --release` works.

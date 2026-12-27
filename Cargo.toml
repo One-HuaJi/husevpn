@@ -30,3 +30,10 @@ zeroize = "1"
 
 [patch.crates-io]
 wintun-bindings = { path = "vendor/wintun-bindings-0.6.4" }
+
+# Keep panic unwinding for ffi_guard in ffi and mobile-ffi.
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
