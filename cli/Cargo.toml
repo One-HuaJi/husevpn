@@ -1,0 +1,18 @@
+[package]
+name = "huse-vpn-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Cross-platform CLI client for HUSE VPN (com.huse.vpn)"
+
+[[bin]]
+name = "huse-vpn"
+path = "src/main.rs"
+
+[dependencies]
+huse-vpn-core = { path = "../core" }
+tokio = { workspace = true }
+zeroize = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rpassword = "7"
