@@ -3,9 +3,23 @@
 [![Build & Test](https://github.com/One-HuaJi/husevpn/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/One-HuaJi/husevpn/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-`husevpn` 是面向湘科院校园网的非官方 Rust VPN 核心与工具集。Linux 可用命令行发起连接，Windows 和 Android 通过原生接口接入宿主应用。仓库不包含 GUI、APK、驱动或第三方安装包。
+`husevpn` 是面向湘科院校园网的非官方 VPN 客户端，提供 Flutter 图形界面、Linux 命令行工具和 Rust 核心。
 
-[Linux 快速上手](#linux-快速上手) · [平台与接口](#平台与接口) · [协议与安全边界](docs/protocol.md)
+[下载图形客户端](https://github.com/One-HuaJi/husevpn/releases) · [Linux 命令行](#linux-快速上手) · [平台与接口](#平台与接口) · [协议与安全边界](docs/protocol.md)
+
+## 湘科院小助手 C 端图形客户端（Windows / Android / Linux）
+
+打开 [GitHub Releases](https://github.com/One-HuaJi/husevpn/releases)，选择 **`app-v` 开头的版本**，在 **Assets** 中下载对应平台的文件和 `SHA256SUMS`，核对 SHA-256 后再安装或解压。`v` 开头的版本提供命令行工具和原生库，不是图形客户端。
+
+| 平台 | 下载文件 | 安装与启动 |
+| --- | --- | --- |
+| Windows x64 | `huse-vpn-gui-windows-x64.zip` | 完整解压，保留 `huse_vpn.exe` 同目录的 `huse_vpn_ffi.dll`。连接前另备可信的 x64 `wintun.dll` 放在同一目录，以管理员身份运行 `huse_vpn.exe`。 |
+| Android arm64-v8a | `huse-vpn-gui-android-arm64-v8a.apk` | 在 64 位 ARM 设备上安装 APK，首次连接时确认系统 VPN 授权。当前使用调试签名，不同构建之间可能无法覆盖安装。 |
+| Linux x64 | `huse-vpn-gui-linux-x64.tar.gz` | 需要 GTK 3 和 libsecret。完整解压后运行 `./bundle/huse_vpn`，保留同目录的 `huse-vpn` 命令行工具。连接所需的 TUN 和路由权限见下文。 |
+
+[App Release](https://github.com/One-HuaJi/husevpn/actions/workflows/app-release.yml) 在推送 `app-v*` 标签时构建并发布三端成品；手动选择分支运行只生成 **Artifacts**，不创建 Release。
+
+**替换 Icon**：直接替换 `app/assets/icon/` 下的同名图标资源，再重新构建。若要更换系统启动图标，还需同步更新各平台的原生图标资源。
 
 ## Linux 快速上手
 
@@ -50,7 +64,7 @@ sudo ./target/release/huse-vpn --gateway "$gateway" --user "$account"
 | macOS | [`run_macos_utun`](core/src/tunnel_macos.rs) | 可接收已配置的 utun 描述符；创建设备、路由、DNS 和真机验证尚未完成 |
 | iOS | 规划中 | 尚未实现 `NEPacketTunnelProvider` |
 
-只有 Linux CLI 支持建立连接。其他平台的 CLI 编译检查不代表具备独立连接能力。CI 上传 Linux CLI 和 Windows FFI，不发布未实现连接的桌面 CLI。
+命令行工具中只有 Linux 版支持建立连接。Windows 和 Android 用户请使用上面的图形客户端，而不是单独下载 FFI 或 JNI 库。
 
 ## 开发与验证
 
