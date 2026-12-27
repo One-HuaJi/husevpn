@@ -7,7 +7,7 @@ plugins {
 android {
     namespace = "com.huse.vpn"
     compileSdk = flutter.compileSdkVersion
-    ndkVersion = flutter.ndkVersion
+    ndkVersion = "28.2.13676358"
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -20,6 +20,9 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
     }
 
     sourceSets.getByName("main").jniLibs.setSrcDirs(listOf("src/main/jniLibs"))

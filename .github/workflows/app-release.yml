@@ -58,18 +58,68 @@ jobs:
           }
           Compress-Archive -Path "$bundle/*" -DestinationPath $env:ASSET
 
-      - name: Build Android arm64 APK with the runner's NDK
+      - name: Build Android arm64 APK with NDK r28c and verify ELF exports
         if: matrix.platform == 'android'
         shell: bash
         run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          test -n "$sdk_root" || { echo "::error::Android SDK root is not set"; exit 1; }
+          sdkmanager="$sdk_root/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$sdkmanager" ]]; then
+            sdkmanager="$(command -v sdkmanager || true)"
+          fi
+          test -n "$sdkmanager" && [[ -x "$sdkmanager" ]] || {
+            echo "::error::sdkmanager is unavailable"
+            exit 1
+          }
+          "$sdkmanager" --install "ndk;28.2.13676358"
+          export ANDROID_NDK_HOME="$sdk_root/ndk/28.2.13676358"
+          export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
+          test -x "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
           rustup target add aarch64-linux-android
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,common-page-size=16384"
           cargo build --locked --release --target aarch64-linux-android -p huse-vpn-mobile-ffi
           lib=libhuse_vpn_mobile_ffi.so
           install -Dm755 "target/aarch64-linux-android/release/$lib" "app/android/app/src/main/jniLibs/arm64-v8a/$lib"
           (cd app && flutter build apk --release --target-platform android-arm64)
-          cp app/build/app/outputs/flutter-apk/app-release.apk "$ASSET"
-          unzip -Z1 "$ASSET" | grep -Fx "lib/arm64-v8a/$lib"
+          apk=app/build/app/outputs/flutter-apk/app-release.apk
+          cp "$apk" "$ASSET"
+          so_tmp="$(mktemp -d)"
+          trap 'rm -rf "$so_tmp"' EXIT
+          unzip -p "$ASSET" "lib/arm64-v8a/$lib" > "$so_tmp/$lib"
+          test -s "$so_tmp/$lib" || { echo "::error::Missing $lib in final APK"; exit 1; }
+          mapfile -t load_alignments < <(readelf -lW "$so_tmp/$lib" | awk '$1 == "LOAD" { print $NF }')
+          test "${#load_alignments[@]}" -gt 0 || { echo "::error::No LOAD segments found in $lib"; exit 1; }
+          for alignment in "${load_alignments[@]}"; do
+            if [[ "$alignment" =~ ^0x[0-9a-fA-F]+$ ]]; then
+              alignment_value=$((alignment))
+            elif [[ "$alignment" =~ ^2\*\*([0-9]+)$ ]]; then
+              alignment_value=$((1 << BASH_REMATCH[1]))
+            else
+              echo "::error::Unrecognized LOAD alignment '$alignment'"
+              exit 1
+            fi
+            if (( alignment_value < 0x4000 )); then
+              echo "::error::$lib has LOAD alignment $alignment (< 0x4000)"
+              exit 1
+            fi
+          done
+          required_symbols=(
+            Java_com_huse_vpn_CampusVpnService_nativePrepare
+            Java_com_huse_vpn_CampusVpnService_nativeStatusJson
+            Java_com_huse_vpn_CampusVpnService_nativeStartTunnel
+            Java_com_huse_vpn_CampusVpnService_nativeDisconnect
+            Java_com_huse_vpn_CampusVpnService_nativeVersion
+          )
+          exported_symbols="$(nm -D --defined-only "$so_tmp/$lib" | awk '{print $3}')"
+          for symbol in "${required_symbols[@]}"; do
+            grep -Fxq "$symbol" <<<"$exported_symbols" || {
+              echo "::error::Missing JNI export $symbol in $lib"
+              exit 1
+            }
+          done
 
       - name: Build Linux GUI with CLI
         if: matrix.platform == 'linux'

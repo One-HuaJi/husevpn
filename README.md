@@ -5,11 +5,13 @@
 
 `husevpn` 是面向湘科院校园网的非官方 VPN 客户端，提供 Flutter 图形界面、Linux 命令行工具和 Rust 核心。
 
-[下载图形客户端](https://github.com/One-HuaJi/husevpn/releases) · [Linux 命令行](#linux-快速上手) · [平台与接口](#平台与接口) · [协议与安全边界](docs/protocol.md)
+[项目仓库](https://github.com/One-HuaJi/husevpn) · [下载图形客户端](https://github.com/One-HuaJi/husevpn/releases) · [Linux 命令行](#linux-快速上手) · [平台与接口](#平台与接口) · [协议与安全边界](docs/protocol.md)
 
 ## 湘科院小助手 C 端图形客户端（Windows / Android / Linux）
 
 打开 [GitHub Releases](https://github.com/One-HuaJi/husevpn/releases)，选择 **`app-v` 开头的版本**，在 **Assets** 中下载对应平台的文件和 `SHA256SUMS`，核对 SHA-256 后再安装或解压。`v` 开头的版本提供命令行工具和原生库，不是图形客户端。
+
+**普通用户无需配置网关**：C 端图形 App 的名称是 **湘科院小助手**，Android 包名为 **`com.huse.vpn`**。`app-v0.1.1` 已内置唯一学校网关，地址和端口由应用固定管理；打开应用后只需输入校园账号和密码，点击连接并在首次使用时确认系统 VPN 授权即可一键连接，不需要手动填写网关 IP 或端口。
 
 | 平台 | 下载文件 | 安装与启动 |
 | --- | --- | --- |
@@ -19,6 +21,14 @@
 
 [App Release](https://github.com/One-HuaJi/husevpn/actions/workflows/app-release.yml) 在推送 `app-v*` 标签时构建并发布三端成品；手动选择分支运行只生成 **Artifacts**，不创建 Release。
 
+### `app-v0.1.1` 修复要点
+
+- 修复 Android 异步状态轮询，连接页会等待真实状态再显示成功或失败。
+- 修复 Windows 参数传递，图形客户端与 C ABI 的认证参数保持一致。
+- 内置并固定唯一学校网关，普通用户不再需要输入网关 IP/端口。
+- 修正 GitHub 地址，发布与文档统一使用 `https://github.com/One-HuaJi/husevpn`。
+- 修复 Android ARM64 SO 的 16 KB 内存页对齐，并清理不需要的 ABI，降低安装和加载失败风险。
+
 **替换 Icon**：直接替换 `app/assets/icon/` 下的同名图标资源，再重新构建。若要更换系统启动图标，还需同步更新各平台的原生图标资源。
 
 ## Linux 快速上手
@@ -26,13 +36,13 @@
 需要 `rustup`、可用的 `/dev/net/tun` 和 `iproute2`。分域 DNS 另需启用 `systemd-resolved` 并提供 `resolvectl`。工具链版本由 [rust-toolchain.toml](rust-toolchain.toml) 固定。
 
 ```bash
-git clone https://github.com/One-HuaJi/husevpn.git
+git clone https://github.com/One-HuaJi/husevpn
 cd husevpn
 cargo build --locked --release -p huse-vpn-cli
 ./target/release/huse-vpn --help
 ```
 
-使用学校提供的网关和个人账号。下面的命令会交互读取地址与账号，再由客户端无回显地询问密码：
+以下仅适用于 Linux 命令行工具；C 端图形 App 已内置唯一学校网关，不需要填写地址或端口。命令行会交互读取网关地址与账号，再由客户端无回显地询问密码：
 
 ```bash
 read -r -p '网关 IPv4:端口：' gateway

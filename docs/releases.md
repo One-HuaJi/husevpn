@@ -1,6 +1,30 @@
-# 湘科院小助手 · HUSE VPN v0.0.1
+# 湘科院小助手 · HUSE VPN 发布说明
 
-从 [GitHub Releases · v0.0.1](https://github.com/One-HuaJi/husevpn/releases/tag/v0.0.1) 的 **Assets** 选择一份压缩包，同时下载 `SHA256SUMS`。以实际发布的附件为准，`Source code` 是源码，不是可执行包。**只有 Linux CLI 能独立发起连接**；Windows 和 Android 需要宿主应用，macOS 需要从源码接入核心。
+项目仓库统一为 [`https://github.com/One-HuaJi/husevpn`](https://github.com/One-HuaJi/husevpn)。从对应版本的 **Assets** 选择压缩包或 APK，同时下载 `SHA256SUMS`；以实际发布的附件为准，`Source code` 是源码，不是可执行包。
+
+## `app-v0.1.1` 图形客户端（推荐普通用户）
+
+`app-v0.1.1` 是 **湘科院小助手** C 端图形 App，Android 包名为 **`com.huse.vpn`**。应用已内置唯一学校网关并固定管理地址和端口，普通用户只需输入校园账号和密码，点击连接并在首次使用时确认系统 VPN 授权，即可一键连接；**无需手动填写网关 IP 或端口**。
+
+从 [GitHub Releases · app-v0.1.1](https://github.com/One-HuaJi/husevpn/releases/tag/app-v0.1.1) 的 **Assets** 下载对应平台文件和 `SHA256SUMS`：
+
+| 平台 | 文件 | 安装与使用 |
+| --- | --- | --- |
+| Windows x64 | `huse-vpn-gui-windows-x64.zip` | 完整解压，保留 `huse_vpn.exe` 与 `huse_vpn_ffi.dll` 同目录；另备可信的 x64 `wintun.dll`，以管理员身份运行图形客户端。 |
+| Android arm64-v8a | `huse-vpn-gui-android-arm64-v8a.apk` | 在 64 位 ARM 设备安装 APK，首次连接确认系统 VPN 授权；当前使用调试签名，不同构建可能无法覆盖安装。 |
+| Linux x64 | `huse-vpn-gui-linux-x64.tar.gz` | 需要 GTK 3 和 libsecret；解压后运行 `./bundle/huse_vpn`，保留同目录的 `huse-vpn` 命令行工具。 |
+
+### `app-v0.1.1` 修复要点
+
+- 修复 Android 异步状态轮询，连接结果以真实状态为准。
+- 修复 Windows 参数传递，认证参数可正确传入 C ABI。
+- 内置并固定唯一学校网关，图形客户端不再要求用户填写网关 IP/端口。
+- 修正 GitHub 地址，发布和文档统一指向 `https://github.com/One-HuaJi/husevpn`。
+- 修复 Android ARM64 SO 的 16 KB 内存页对齐，并清理不需要的 ABI。
+
+## `v0.0.1` CLI 与原生库
+
+从 [GitHub Releases · v0.0.1](https://github.com/One-HuaJi/husevpn/releases/tag/v0.0.1) 的 **Assets** 选择一份压缩包，同时下载 `SHA256SUMS`。**只有 Linux CLI 能独立发起连接**；Windows 和 Android 需要宿主应用，macOS 需要从源码接入核心。
 
 | 平台 | 文件 | 用途 |
 | --- | --- | --- |
