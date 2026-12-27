@@ -28,6 +28,19 @@ internal object CampusRoutes {
         return address(bits).takeUnless { it.isLoopbackAddress }
     }
 
+    fun configureDns(
+        servers: List<String>,
+        routes: Set<Pair<InetAddress, Int>>,
+        addDnsServer: (InetAddress) -> Unit,
+        addRoute: (InetAddress, Int) -> Unit,
+    ) {
+        for (server in servers.distinct()) {
+            val dns = endpoint(server) ?: continue
+            addDnsServer(dns)
+            if ((dns to 32) !in routes) addRoute(dns, 32)
+        }
+    }
+
     fun from(cidrs: List<String>): Set<Pair<InetAddress, Int>> = buildSet {
         for (cidr in cidrs) {
             val prefix = cidr.substringAfter('/', "").toIntOrNull() ?: continue

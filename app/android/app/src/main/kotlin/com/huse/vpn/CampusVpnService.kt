@@ -171,9 +171,7 @@ class CampusVpnService : VpnService() {
             .allowFamily(OsConstants.AF_INET6)
             .setBlocking(false)
         for ((network, length) in routes) builder.addRoute(network, length)
-        for (dns in state.strings("dns_servers").distinct()) {
-            CampusRoutes.endpoint(dns)?.let { builder.addDnsServer(it) }
-        }
+        CampusRoutes.configureDns(state.strings("dns_servers"), routes, builder::addDnsServer, builder::addRoute)
         check(session === token && prepare(this) == null)
         val fd = checkNotNull(builder.establish()).use {
             check(session === token)

@@ -38,4 +38,20 @@ class CampusRoutesTest {
         assertEquals(setOf("172.19.0.0/16", "222.243.204.25/32"),
             routes.map { (address, bits) -> "${address.hostAddress}/$bits" }.toSet())
     }
+
+    @Test
+    fun registersDistinctIpv4DnsServersAndAddsOnlyMissingHostRoutes() {
+        val routes = CampusRoutes.from(listOf("172.16.0.0/16", "172.16.0.11/32"))
+        val servers = mutableListOf<String>()
+        val added = mutableListOf<String>()
+        CampusRoutes.configureDns(
+            listOf("172.16.0.10", "172.16.0.11", "172.16.0.10", "172.16.0.12",
+                "2001:db8::1", "172.16.0.256", "127.0.0.1", CampusRoutes.GATEWAY),
+            routes,
+            addDnsServer = { servers.add(it.hostAddress!!) },
+            addRoute = { address, prefix -> added.add("${address.hostAddress}/$prefix") },
+        )
+        assertEquals(listOf("172.16.0.10", "172.16.0.11", "172.16.0.12"), servers)
+        assertEquals(listOf("172.16.0.10/32", "172.16.0.12/32"), added)
+    }
 }
