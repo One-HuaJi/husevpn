@@ -32,7 +32,7 @@ pub async fn run_target_tunnel(
     targets: &[Ipv4Addr],
     wintun_dll: impl AsRef<Path>,
 ) -> Result<()> {
-    run_target_tunnel_inner(tls, auth, targets, wintun_dll, None).await
+    run_target_tunnel_with_setup(tls, auth, targets, wintun_dll, |_| ()).await
 }
 
 /// Start the target-scoped tunnel and report when both the Wintun adapter and
@@ -45,15 +45,20 @@ pub async fn run_target_tunnel_with_ready(
     wintun_dll: impl AsRef<Path>,
     ready: oneshot::Sender<std::result::Result<(), String>>,
 ) -> Result<()> {
-    run_target_tunnel_inner(tls, auth, targets, wintun_dll, Some(ready)).await
+    run_target_tunnel_with_setup(tls, auth, targets, wintun_dll, |result| {
+        let _ = ready.send(result.map(|_| ()));
+    })
+    .await
 }
 
-async fn run_target_tunnel_inner(
+/// Report the verified prefixes and keep the caller's guard alive for exactly
+/// the forwarding loop, including cancellation and unexpected tunnel exits.
+pub async fn run_target_tunnel_with_setup<G>(
     tls: RawTlsClient,
     auth: &NcAuthReply,
     targets: &[Ipv4Addr],
     wintun_dll: impl AsRef<Path>,
-    ready: Option<oneshot::Sender<std::result::Result<(), String>>>,
+    ready: impl FnOnce(std::result::Result<Vec<String>, String>) -> G,
 ) -> Result<()> {
     let setup: Result<_> = (|| {
         if targets.is_empty() {
@@ -91,20 +96,17 @@ async fn run_target_tunnel_inner(
         Ok((tun_writer, tun_reader, routes))
     })();
 
-    let (mut tun_writer, mut tun_reader, _routes) = match setup {
-        Ok(value) => {
-            if let Some(ready) = ready {
-                let _ = ready.send(Ok(()));
-            }
-            value
-        }
+    let (mut tun_writer, mut tun_reader, routes) = match setup {
+        Ok(value) => value,
         Err(error) => {
-            if let Some(ready) = ready {
-                let _ = ready.send(Err(error.to_string()));
-            }
+            ready(Err(error.to_string()));
             return Err(error);
         }
     };
+    let _guard = ready(Ok(routes
+        .iter()
+        .map(|route| route.prefix.clone())
+        .collect()));
     let virtual_ip: Ipv4Addr = auth.virtual_ip.parse().map_err(|e| {
         HuseVpnError::Tunnel(format!(
             "gateway returned an invalid virtual IPv4 address: {e}"

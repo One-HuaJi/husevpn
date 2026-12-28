@@ -11,6 +11,7 @@ use std::time::Duration;
 use tokio::runtime::Runtime;
 use tokio::task::JoinHandle;
 
+mod proxy_bypass;
 mod vpn_commands;
 
 /// 原生内部异常统一映射成这个返回码；Dart 侧只判「非 0 即失败」。
@@ -257,9 +258,15 @@ pub unsafe extern "C" fn huse_vpn_shutdown() {
             // 流程交错执行。
             let _session = lock_or_recover(&host.session);
             cancel_operation(host);
-            host.runtime
-                .block_on(vpn_commands::disconnect_vpn_inner(&host.state))
-                .ok();
+            // The Windows runner waits on its UI thread. A stuck netsh
+            // process must not block exit indefinitely.
+            host.runtime.block_on(async {
+                let _ = tokio::time::timeout(
+                    OPERATION_CANCEL_TIMEOUT,
+                    vpn_commands::disconnect_vpn_inner(&host.state),
+                )
+                .await;
+            });
         },
     )
 }

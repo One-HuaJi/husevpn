@@ -4,10 +4,31 @@
 
 #include "flutter/generated_plugin_registrant.h"
 
+namespace {
+
+// Wait for the Rust tunnel and its proxy guard before tearing down Dart.
+// The DLL may be absent or not yet loaded; never load it just to exit.
+void ShutdownVpn() {
+  if (auto dll = ::GetModuleHandleW(L"huse_vpn_ffi.dll")) {
+    auto shutdown = reinterpret_cast<void(__cdecl*)()>(
+        ::GetProcAddress(dll, "huse_vpn_shutdown"));
+    if (shutdown) {
+      shutdown();
+    }
+  }
+}
+
+}  // namespace
+
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
 
-FlutterWindow::~FlutterWindow() {}
+FlutterWindow::~FlutterWindow() {
+  // A direct WM_QUIT can end the message loop without a WM_DESTROY.
+  if (flutter_controller_) {
+    ShutdownVpn();
+  }
+}
 
 bool FlutterWindow::OnCreate() {
   if (!Win32Window::OnCreate()) {
@@ -41,6 +62,7 @@ bool FlutterWindow::OnCreate() {
 
 void FlutterWindow::OnDestroy() {
   if (flutter_controller_) {
+    ShutdownVpn();
     flutter_controller_ = nullptr;
   }
 
@@ -62,6 +84,11 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   }
 
   switch (message) {
+    case WM_ENDSESSION:
+      if (wparam) {
+        ShutdownVpn();
+      }
+      break;
     case WM_FONTCHANGE:
       flutter_controller_->engine()->ReloadSystemFonts();
       break;

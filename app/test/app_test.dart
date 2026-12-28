@@ -186,6 +186,29 @@ void main() {
     expect(native.reads, 1);
   });
 
+  testWidgets('Windows 固定路由计入状态卡，兼容旧版 DLL 的空 routes', (tester) async {
+    final native = FakeNative()
+      ..current = {..._online, 'routes': <String>[], 'required_route_count': 4};
+    await _open(tester, native);
+    expect(find.text('校内路由  4 条'), findsOneWidget);
+
+    native.current = {
+      ..._online,
+      'stage': 'heartbeat_error',
+      'required_route_count': 4,
+      'routes': [
+        '172.19.0.192/32',
+        '172.19.0.200/32',
+        '172.20.63.226/32',
+        '222.243.204.25/32',
+        '10.1.0.0/16',
+      ],
+    };
+    await tester.pump(const Duration(seconds: 3));
+    expect(find.text('校内路由  5 条'), findsOneWidget);
+    await _tapButton(tester);
+  });
+
   testWidgets('starting 每 300ms 轮询，确认 IP 后才保存、计时并切换到 3s 同步', (tester) async {
     final native = FakeNative();
     final store = FakeStore();

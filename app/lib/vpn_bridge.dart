@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ffi' as ffi;
+import 'dart:math' show max;
 
 import 'package:ffi/ffi.dart';
 import 'package:flutter/services.dart';
@@ -85,12 +86,15 @@ class VpnSnapshot {
       final count = int.tryParse(
         '${value['route_count'] ?? value['routeCount']}',
       );
+      // Older Windows DLLs listed only profile routes, not the required /32s.
+      final required = int.tryParse('${value['required_route_count']}') ?? 0;
+      final listed = routes is List
+          ? routes.length
+          : int.tryParse('$routes') ?? 0;
       final result = VpnSnapshot(
         status: VpnStatus.connected,
         virtualIp: '${value['virtual_ip'] ?? value['virtualIp'] ?? ''}'.trim(),
-        routeCount:
-            count ??
-            (routes is List ? routes.length : int.tryParse('$routes') ?? 0),
+        routeCount: count ?? max(listed, required),
         connectedSince: DateTime.tryParse('${value['connected_since']}'),
         event: stage,
       );

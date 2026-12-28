@@ -28,7 +28,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
 
   FlutterWindow window(project);
   Win32Window::Point origin(48, 32);
-  Win32Window::Size size(420, 560);
+  Win32Window::Size size(340, 460);
   if (!window.Create(L"湘科院小助手", origin, size)) {
     return EXIT_FAILURE;
   }

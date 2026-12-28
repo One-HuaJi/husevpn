@@ -1,6 +1,6 @@
-use huse_vpn_core::nc::NcAuthReply;
+use crate::proxy_bypass::ProxyBypass;
 use huse_vpn_core::sac::{notify_safeupdate_via, SacClient, SacDiagnostics};
-use huse_vpn_core::tunnel::run_target_tunnel_with_ready;
+use huse_vpn_core::tunnel::run_target_tunnel_with_setup;
 use huse_vpn_core::{error::diagnostic_error, vpn_debug};
 use serde::Serialize;
 use std::collections::BTreeSet;
@@ -186,7 +186,6 @@ impl SessionWriter {
 
 pub struct VpnState {
     status: Arc<Mutex<ConnectionStatus>>,
-    tunnel: Arc<Mutex<Option<tokio::task::JoinHandle<()>>>>,
     heartbeat: Arc<Mutex<Option<tokio::task::JoinHandle<()>>>>,
     /// 会话代次：见 `Generation`。用 `Arc` 是为了让后台任务也能复核它。
     generation: Arc<Generation>,
@@ -194,18 +193,17 @@ pub struct VpnState {
     tunnel_alive: Arc<AtomicBool>,
     /// 会话级串行锁（缺陷 4）：任意时刻只允许一个「连接 / 断开」流程推进，
     /// 避免两个并发请求同时改路由、适配器和状态。
-    session: tokio::sync::Mutex<()>,
+    session: tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
 impl VpnState {
     pub fn new() -> Self {
         Self {
             status: Arc::new(Mutex::new(ConnectionStatus::default())),
-            tunnel: Arc::new(Mutex::new(None)),
             heartbeat: Arc::new(Mutex::new(None)),
             generation: Arc::new(Generation::new()),
             tunnel_alive: Arc::new(AtomicBool::new(false)),
-            session: tokio::sync::Mutex::new(()),
+            session: tokio::sync::Mutex::new(None),
         }
     }
 
@@ -229,9 +227,33 @@ pub struct ConnectionStatus {
     virtual_ip: Option<String>,
     connected_since: Option<String>,
     routes: Vec<String>,
+    route_count: usize,
     required_route_count: usize,
     sac: Option<SacDiagnostics>,
     error: Option<String>,
+}
+
+impl ConnectionStatus {
+    fn connected(
+        username: String,
+        virtual_ip: String,
+        routes: Vec<String>,
+        sac: Option<SacDiagnostics>,
+    ) -> Self {
+        Self {
+            connected: true,
+            stage: "connected".into(),
+            message: "校园内网隧道已建立".into(),
+            username: Some(username),
+            virtual_ip: Some(virtual_ip),
+            connected_since: Some(chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string()),
+            route_count: routes.len(),
+            routes,
+            required_route_count: REQUIRED_TARGETS.len(),
+            sac,
+            error: None,
+        }
+    }
 }
 
 pub fn prepare_connect(state: &VpnState) {
@@ -257,6 +279,7 @@ impl Default for ConnectionStatus {
             virtual_ip: None,
             connected_since: None,
             routes: Vec::new(),
+            route_count: 0,
             required_route_count: 0,
             sac: None,
             error: None,
@@ -269,7 +292,7 @@ impl Default for ConnectionStatus {
 /// 取消是**非 joining** 的：`.abort()` 只发出取消请求，任务要再被 poll 一次才
 /// 释放路由与 Wintun 句柄。这里 await 旧 handle 让"取消 → 启动新任务"
 /// 之间不再有重叠窗口；代次校验则兜住任何仍然迟到的写入。
-async fn stop_tunnel(state: &VpnState) {
+async fn stop_tunnel(state: &VpnState, tunnel: &mut Option<tokio::task::JoinHandle<()>>) {
     // 先宣告隧道已死：即使后面的 abort/await 还没跑完，运行中的心跳下一轮也会
     // 自行退出，不会继续续期或把 tunnel_stopped 覆盖回 connected。
     state.tunnel_alive.store(false, Ordering::SeqCst);
@@ -278,10 +301,12 @@ async fn stop_tunnel(state: &VpnState) {
         heartbeat.abort();
         let _ = heartbeat.await;
     }
-    let task = lock_task(&state.tunnel).take();
-    if let Some(task) = task {
+    // Keep the handle in the session until joined. If disconnect itself is
+    // cancelled, reconnect/shutdown must still wait for the proxy guard.
+    if let Some(task) = tunnel.as_mut() {
         task.abort();
         let _ = task.await;
+        *tunnel = None;
     }
 }
 
@@ -301,14 +326,6 @@ fn find_wintun() -> Result<PathBuf, String> {
     Err("找不到 wintun.dll：请放到程序同目录，或设置 HUSE_VPN_WINTUN".into())
 }
 
-fn reply_routes(reply: &NcAuthReply) -> Vec<String> {
-    reply
-        .profile_routes
-        .iter()
-        .map(|route| format!("{} / {}", route.address, route.netmask))
-        .collect()
-}
-
 /// 连接入口（缺陷 4）：并发连接请求在这里排队，而不是同时改路由/适配器/状态。
 pub async fn connect_vpn_inner(
     username: String,
@@ -319,12 +336,12 @@ pub async fn connect_vpn_inner(
     // 会话级串行锁：任意时刻只有一个连接流程推进。若已有一个连接正在认证或
     // 建适配器，本次调用会等它结束后再开始，不会出现两条流程同时改路由、
     // 适配器与状态。
-    let _serial = state.session.lock().await;
+    let mut tunnel = state.session.lock().await;
     // 新会话开始：代次递增。上一会话遗留的后台任务（隧道、心跳）从这一刻起
     // 再也写不进 status —— 它们迟到的收尾写入会被 `SessionWriter` 丢弃。
     let generation = state.generation.begin();
     let session = state.writer(generation);
-    connect_session(username, password, auth_source, state, session).await
+    connect_session(username, password, auth_source, state, session, &mut tunnel).await
 }
 
 /// 在会话锁保护下推进一次连接。
@@ -334,8 +351,9 @@ async fn connect_session(
     auth_source: Option<String>,
     state: &VpnState,
     session: SessionWriter,
+    tunnel: &mut Option<tokio::task::JoinHandle<()>>,
 ) -> Result<ConnectionStatus, String> {
-    stop_tunnel(state).await;
+    stop_tunnel(state, tunnel).await;
 
     session.write(|status| {
         *status = ConnectionStatus {
@@ -417,7 +435,6 @@ async fn connect_session(
         Err(error) => return session.fail("nc_error", error),
     };
     let virtual_ip = reply.virtual_ip.clone();
-    let routes = reply_routes(&reply);
 
     session.set_stage("adapter", "正在创建 Wintun 并安装校园目标路由");
     let wintun = match find_wintun() {
@@ -432,7 +449,16 @@ async fn connect_session(
     state.tunnel_alive.store(true, Ordering::SeqCst);
     let task = tokio::spawn(async move {
         let result =
-            run_target_tunnel_with_ready(tls, &reply, &REQUIRED_TARGETS, wintun, ready_tx).await;
+            run_target_tunnel_with_setup(tls, &reply, &REQUIRED_TARGETS, wintun, |ready| {
+                let bypass = if ready.is_ok() && !ready_tx.is_closed() {
+                    ProxyBypass::apply()
+                } else {
+                    None
+                };
+                ready_tx.send(ready).ok()?;
+                bypass
+            })
+            .await;
         // 隧道结束：先让存活判定说真话，再写终态（写入仍受代次校验保护）。
         tunnel_alive.store(false, Ordering::SeqCst);
         let error = match result {
@@ -448,19 +474,19 @@ async fn connect_session(
             let _ = heartbeat.await;
         }
     });
-    *lock_task(&state.tunnel) = Some(task);
+    *tunnel = Some(task);
 
-    match ready_rx.await {
-        Ok(Ok(())) => {}
+    let routes = match ready_rx.await {
+        Ok(Ok(routes)) => routes,
         Ok(Err(error)) => {
-            stop_tunnel(state).await;
+            stop_tunnel(state, tunnel).await;
             return session.fail("adapter_error", error);
         }
         Err(_) => {
-            stop_tunnel(state).await;
+            stop_tunnel(state, tunnel).await;
             return session.fail("adapter_error", "隧道任务在路由就绪前停止");
         }
-    }
+    };
 
     let heartbeat_client = sac_client;
     let heartbeat_ticket = ticket;
@@ -516,18 +542,7 @@ async fn connect_session(
     });
     *lock_task(&state.heartbeat) = Some(heartbeat);
 
-    let status = ConnectionStatus {
-        connected: true,
-        stage: "connected".into(),
-        message: "校园内网隧道已建立".into(),
-        username: Some(username),
-        virtual_ip: Some(virtual_ip),
-        connected_since: Some(chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string()),
-        routes,
-        required_route_count: REQUIRED_TARGETS.len(),
-        sac: session.snapshot().sac,
-        error: None,
-    };
+    let status = ConnectionStatus::connected(username, virtual_ip, routes, session.snapshot().sac);
     session.write(|current| {
         // The tunnel may have failed immediately after signaling readiness.
         if state.tunnel_alive.load(Ordering::SeqCst) {
@@ -573,10 +588,10 @@ fn normalize_mac_address(value: &str) -> Option<String> {
 pub async fn disconnect_vpn_inner(state: &VpnState) -> Result<ConnectionStatus, String> {
     // 与连接流程共用同一把会话锁（缺陷 4）：断开不会和"正在推进的连接"交叉
     // 执行，它会等连接流程收尾后再拆隧道。
-    let _serial = state.session.lock().await;
+    let mut tunnel = state.session.lock().await;
     // 递增代次，作废所有旧会话任务的写入；随后停掉隧道与心跳并等待收尾。
     let generation = state.generation.begin();
-    stop_tunnel(state).await;
+    stop_tunnel(state, &mut tunnel).await;
     let status = ConnectionStatus::default();
     state
         .writer(generation)
@@ -591,6 +606,49 @@ pub async fn get_status_inner(state: &VpnState) -> Result<ConnectionStatus, Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn connected_json_counts_the_full_verified_list_not_just_required_hosts() {
+        let mut routes: Vec<_> = REQUIRED_TARGETS
+            .iter()
+            .map(|ip| format!("{ip}/32"))
+            .collect();
+        for count in [4, 5] {
+            let status = ConnectionStatus::connected(
+                "demo".into(),
+                "192.0.2.8".into(),
+                routes.clone(),
+                None,
+            );
+            let json = serde_json::to_value(status).unwrap();
+            assert_eq!(json["route_count"], count);
+            assert_eq!(json["routes"].as_array().unwrap().len(), count);
+            assert_eq!(json["required_route_count"], 4);
+            routes.push("192.0.2.0/24".into());
+        }
+    }
+
+    #[tokio::test]
+    async fn cancelled_disconnect_leaves_cleanup_joinable_for_shutdown() {
+        let state = VpnState::new();
+        let (guard, mut dropped) = tokio::sync::oneshot::channel::<()>();
+        *state.session.lock().await = Some(tokio::spawn(async move {
+            let _guard = guard;
+            std::future::pending::<()>().await;
+        }));
+        // Poll disconnect just up to its first pending join, then cancel it.
+        tokio::select! {
+            biased;
+            _ = disconnect_vpn_inner(&state) => panic!("task should not have been joined yet"),
+            _ = std::future::ready(()) => {}
+        }
+        assert!(state.session.lock().await.is_some());
+        disconnect_vpn_inner(&state).await.unwrap();
+        assert_eq!(
+            dropped.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Closed)
+        );
+    }
 
     #[test]
     fn failed_status_drops_account_network_fields_and_external_text() {
