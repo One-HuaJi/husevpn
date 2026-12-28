@@ -359,7 +359,7 @@ class _VpnHomePageState extends State<VpnHomePage> with WidgetsBindingObserver {
     return '${two(elapsed.inHours)}:${two(elapsed.inMinutes % 60)}:${two(elapsed.inSeconds % 60)}';
   }
 
-  Widget _statusCard(BuildContext context) {
+  Widget _statusCard(BuildContext context, {required bool compact}) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final (label, icon, color) = switch (_snapshot.status) {
@@ -383,7 +383,7 @@ class _VpnHomePageState extends State<VpnHomePage> with WidgetsBindingObserver {
     return Card(
       color: color.withValues(alpha: .09),
       child: Padding(
-        padding: const EdgeInsets.all(20),
+        padding: EdgeInsets.all(compact ? 12 : 20),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -410,10 +410,10 @@ class _VpnHomePageState extends State<VpnHomePage> with WidgetsBindingObserver {
               ),
             ],
             if (_connected) ...[
-              const SizedBox(height: 14),
+              SizedBox(height: compact ? 8 : 14),
               Wrap(
-                spacing: 20,
-                runSpacing: 6,
+                spacing: compact ? 12 : 20,
+                runSpacing: compact ? 4 : 6,
                 children: [
                   Text('虚拟 IP  ${_snapshot.virtualIp}'),
                   Text('校内路由  ${_snapshot.routeCount} 条'),
@@ -436,6 +436,10 @@ class _VpnHomePageState extends State<VpnHomePage> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    final platform = Theme.of(context).platform;
+    final desktop =
+        platform == TargetPlatform.windows || platform == TargetPlatform.linux;
+    final compact = desktop && MediaQuery.sizeOf(context).height < 500;
     return Scaffold(
       appBar: AppBar(
         title: const Text('湘科院小助手'),
@@ -448,19 +452,25 @@ class _VpnHomePageState extends State<VpnHomePage> with WidgetsBindingObserver {
         ],
       ),
       body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(20, 20, 20, 32),
-          child: Center(
+        child: Align(
+          alignment: desktop ? Alignment.center : Alignment.topCenter,
+          child: SingleChildScrollView(
+            padding: desktop
+                ? EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: compact ? 8 : 16,
+                  )
+                : const EdgeInsets.fromLTRB(20, 20, 20, 32),
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 520),
+              constraints: BoxConstraints(maxWidth: desktop ? 400 : 520),
               child: Form(
                 key: _formKey,
                 onChanged: () => _edited = true,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    _statusCard(context),
-                    const SizedBox(height: 24),
+                    _statusCard(context, compact: compact),
+                    SizedBox(height: desktop ? 16 : 24),
                     TextFormField(
                       controller: _username,
                       enabled: !_active && !_busy,
@@ -474,7 +484,7 @@ class _VpnHomePageState extends State<VpnHomePage> with WidgetsBindingObserver {
                           ? '请输入校园账号'
                           : null,
                     ),
-                    const SizedBox(height: 16),
+                    SizedBox(height: desktop ? 12 : 16),
                     TextFormField(
                       controller: _password,
                       enabled: !_active && !_busy,
@@ -505,11 +515,11 @@ class _VpnHomePageState extends State<VpnHomePage> with WidgetsBindingObserver {
                       title: const Text('记住账号和密码'),
                       controlAffinity: ListTileControlAffinity.leading,
                     ),
-                    const SizedBox(height: 12),
+                    SizedBox(height: desktop ? 8 : 12),
                     FilledButton.icon(
                       key: const Key('connect-button'),
                       style: FilledButton.styleFrom(
-                        minimumSize: const Size.fromHeight(60),
+                        minimumSize: Size.fromHeight(compact ? 56 : 60),
                         textStyle: Theme.of(context).textTheme.titleMedium,
                       ),
                       onPressed: _busy ? null : _toggleConnection,

@@ -107,6 +107,52 @@ Future<void> _start(WidgetTester tester, {bool remember = false}) async {
 }
 
 void main() {
+  testWidgets(
+    '桌面窄窗中连接按钮完整可见，状态展开后仍能断开',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      const initial = Size(420, 560);
+      const minimum = Size(380, 500);
+      // Allow for the native title bar and resize borders.
+      const client = Size(360, 450);
+      tester.view.physicalSize = initial;
+      final native = FakeNative()
+        ..reply = {..._online, 'stage': 'heartbeat_error'};
+      await _open(tester, native);
+
+      for (final size in [initial, minimum, client]) {
+        tester.view.physicalSize = size;
+        await tester.pumpAndSettle();
+        expect(tester.getRect(_button).bottom, lessThanOrEqualTo(size.height));
+        expect(_button.hitTestable(), findsOneWidget);
+      }
+      await tester.tap(_button);
+      await tester.pumpAndSettle();
+      expect(find.text('请输入密码'), findsOneWidget);
+      expect(tester.getRect(_button).bottom, lessThanOrEqualTo(client.height));
+      await _start(tester);
+      await tester.pumpAndSettle();
+      expect(find.text('网络不稳定，正在重试'), findsOneWidget);
+      expect(tester.getRect(_button).bottom, lessThanOrEqualTo(client.height));
+
+      tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(_button);
+      await tester.pumpAndSettle();
+      expect(tester.getRect(_button).bottom, lessThanOrEqualTo(client.height));
+      await tester.tap(_button);
+      await tester.pumpAndSettle();
+      expect(native.disconnects, 1);
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.windows,
+      TargetPlatform.linux,
+    }),
+  );
+
   testWidgets('首页只需校园账号和密码，空表单不能发起连接', (tester) async {
     final native = FakeNative();
     await _open(tester, native);
