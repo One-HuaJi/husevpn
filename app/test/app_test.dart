@@ -449,6 +449,62 @@ void main() {
     );
   });
 
+  test('Linux CLI 根据具体原因分类，状态只保留固定错误码和安全提示', () {
+    const cases = {
+      'error: tunnel error: failed to open /dev/net/tun: Permission denied (os error 13)':
+          ('tun_unavailable', '/dev/net/tun'),
+      'error: tunnel error: ioctl(TUNSETIFF) failed for huse-vpn0: Operation not permitted (os error 1)':
+          ('network_permission', 'CAP_NET_ADMIN'),
+      'RTNETLINK answers: Operation not permitted': (
+        'network_permission',
+        'CAP_NET_ADMIN',
+      ),
+      'error: tunnel error: failed to run `ip route get`: No such file or directory (os error 2)':
+          ('ip_missing', 'iproute2'),
+      'error: tunnel error: failed to invoke `ip`: (os error 2)': (
+        'ip_missing',
+        'iproute2',
+      ),
+      'error: gateway returned no usable campus routes': ('no_routes', '校内路由'),
+      'error: tunnel error: failed to query Linux uplink route for Gateway': (
+        'route_error',
+        '路由',
+      ),
+      'error: SAC login failed: Gateway operation timed out': ('timeout', '超时'),
+      'error: NC channel failed: TLS error': ('tls_error', '安全连接'),
+      'error: session setup failed: Gateway certificate SPKI pin mismatch': (
+        'certificate_error',
+        '证书',
+      ),
+      'error: SAC login failed: network I/O error': ('network_error', '网络不可用'),
+      'error: SAC login failed: SAC LOGIN rejected': ('sac_error', '认证失败'),
+      'error: session rejected: 0x00000001': ('session_error', '会话'),
+      'error: NC reply failed: NC protocol error': ('nc_error', '网络配置'),
+    };
+    for (final entry in cases.entries) {
+      final (code, hint) = entry.value;
+      final line = '${entry.key} password=demo-secret ticket=private-token';
+      final result = VpnSnapshot.failure(LinuxVpnBridge.classifyError(line)!);
+      expect(result.errorCode, code, reason: entry.key);
+      expect(result.errorMessage, contains(hint));
+      expect(result.errorMessage, isNot(contains('demo-secret')));
+      expect(result.errorMessage, isNot(contains('private-token')));
+      expect(result.errorMessage, isNot(contains(entry.key)));
+    }
+  });
+
+  test('Linux CLI 忽略进度、非致命警告、重试诊断和未知错误', () {
+    for (final line in [
+      '[4/4] Configuring huse-vpn0 (5 routes). Ctrl+C to disconnect.',
+      'warning: split DNS unavailable: Operation not permitted',
+      'warning: heartbeat failed: Gateway heartbeat timed out',
+      'HUSE VPN GET_USERDATA timeout: attempt=1/3',
+      'error: unknown password=demo-secret ticket=private-token',
+    ]) {
+      expect(LinuxVpnBridge.classifyError(line), isNull);
+    }
+  });
+
   test('只有 connected 为真且虚拟 IPv4 有效才算已连接，兼容 route_count', () {
     for (final ip in [
       '',

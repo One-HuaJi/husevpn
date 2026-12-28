@@ -1,5 +1,7 @@
 //! Verified protocol core for HUSE VPN (`com.huse.vpn` / 湘科院小助手).
 
+use std::net::Ipv4Addr;
+
 pub mod error;
 #[cfg(target_os = "linux")]
 pub mod gateway_linux;
@@ -29,6 +31,14 @@ pub mod tun_fd;
 pub mod tunnel_posix;
 
 pub use error::{HuseVpnError, Result};
+
+/// Campus hosts that need /32 routes even when the NC profile is empty.
+pub const REQUIRED_TARGETS: [Ipv4Addr; 4] = [
+    Ipv4Addr::new(172, 19, 0, 192),
+    Ipv4Addr::new(172, 19, 0, 200),
+    Ipv4Addr::new(172, 20, 63, 226),
+    Ipv4Addr::new(222, 243, 204, 25),
+];
 
 /// Only fixed messages, numeric counters and sanitized error codes belong here.
 #[macro_export]

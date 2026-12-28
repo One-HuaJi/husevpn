@@ -1,9 +1,11 @@
 //! Linux VPN client. Help and version are available on all build hosts.
 
 #[cfg(any(target_os = "linux", test))]
-use huse_vpn_core::nc::ProfileRoute;
+use huse_vpn_core::{nc::ProfileRoute, REQUIRED_TARGETS};
 use std::net::SocketAddrV4;
 use std::process::ExitCode;
+#[cfg(any(target_os = "linux", test))]
+use std::{collections::BTreeSet, net::Ipv4Addr, time::Duration};
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 struct CliArgs {
@@ -87,13 +89,48 @@ fn print_help() {
 }
 
 #[cfg(any(target_os = "linux", test))]
-fn routes_to_cidrs(routes: &[ProfileRoute]) -> Vec<String> {
-    let mut seen = std::collections::HashSet::new();
-    routes
+fn routes_to_cidrs(routes: &[ProfileRoute]) -> BTreeSet<String> {
+    routes.iter().filter_map(ProfileRoute::cidr).collect()
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn campus_routes_and_dns(
+    profile_routes: &[ProfileRoute],
+    servers: &[String],
+    gateway: Ipv4Addr,
+) -> (Vec<String>, Vec<Ipv4Addr>) {
+    // Keep the gateway's DNS order, but only route usable unicast endpoints.
+    let mut seen = BTreeSet::new();
+    let dns_servers: Vec<_> = servers
         .iter()
-        .filter_map(ProfileRoute::cidr)
-        .filter(|cidr| seen.insert(cidr.clone()))
-        .collect()
+        .filter_map(|s| s.trim().parse::<Ipv4Addr>().ok())
+        .filter(|ip| {
+            matches!(ip.octets()[0], 1..=223)
+                && !ip.is_loopback()
+                && *ip != gateway
+                && seen.insert(*ip)
+        })
+        .collect();
+    let mut routes = routes_to_cidrs(profile_routes);
+    routes.extend(
+        REQUIRED_TARGETS
+            .iter()
+            .chain(&dns_servers)
+            .map(|ip| format!("{ip}/32")),
+    );
+    // LinuxGatewayRoute pins this /32 to the original uplink, never the TUN.
+    routes.remove(&format!("{gateway}/32"));
+    (routes.into_iter().collect(), dns_servers)
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn heartbeat_delay(consecutive_failures: u32) -> Duration {
+    Duration::from_secs(match consecutive_failures {
+        0 => 60,
+        1 => 10,
+        2 => 20,
+        _ => 30,
+    })
 }
 
 #[cfg(target_os = "linux")]
@@ -128,7 +165,6 @@ async fn connect(args: CliArgs, password: zeroize::Zeroizing<String>) -> Result<
     use huse_vpn_core::gateway_linux::LinuxGatewayRoute;
     use huse_vpn_core::sac::{notify_safeupdate_via, SacClient};
     use huse_vpn_core::tunnel_linux::{run_linux_tunnel, LinuxTunnelConfig};
-    use std::time::Duration;
 
     let gw_route = LinuxGatewayRoute::discover(*args.gateway.ip()).map_err(|e| e.to_string())?;
     let client = SacClient::new(args.gateway.into());
@@ -164,10 +200,11 @@ async fn connect(args: CliArgs, password: zeroize::Zeroizing<String>) -> Result<
         .read_nc_auth_reply()
         .await
         .map_err(|e| format!("NC reply failed: {e:?}"))?;
-    let routes = routes_to_cidrs(&reply.profile_routes);
-    if routes.is_empty() {
-        return Err("gateway returned no usable campus routes".into());
-    }
+    let (routes, dns_servers) = campus_routes_and_dns(
+        &reply.profile_routes,
+        &reply.dns_servers,
+        *args.gateway.ip(),
+    );
     let suffix = reply.dns_suffix.trim().trim_matches('.');
     let config = LinuxTunnelConfig {
         if_name: args.if_name,
@@ -178,11 +215,7 @@ async fn connect(args: CliArgs, password: zeroize::Zeroizing<String>) -> Result<
         prefix_len: 32,
         mtu: args.mtu,
         routes,
-        dns_servers: reply
-            .dns_servers
-            .iter()
-            .filter_map(|s| s.parse().ok())
-            .collect(),
+        dns_servers,
         dns_domains: vec![format!(
             "~{}",
             if suffix.is_empty() { "huse.cn" } else { suffix }
@@ -194,10 +227,14 @@ async fn connect(args: CliArgs, password: zeroize::Zeroizing<String>) -> Result<
         config.routes.len()
     );
     let heartbeat = async {
+        let mut failures = 0;
         loop {
-            tokio::time::sleep(Duration::from_secs(60)).await;
+            tokio::time::sleep(heartbeat_delay(failures)).await;
             if let Err(e) = client.heartbeat(&login.ticket).await {
+                failures = failures.saturating_add(1);
                 eprintln!("warning: heartbeat failed: {e:?}");
+            } else {
+                failures = 0;
             }
         }
     };
@@ -277,7 +314,7 @@ mod tests {
             },
         ];
         assert_eq!(
-            routes_to_cidrs(&routes),
+            Vec::from_iter(routes_to_cidrs(&routes)),
             vec!["10.0.0.0/8", "172.16.10.0/24"]
         );
     }
@@ -297,6 +334,67 @@ mod tests {
             address: ip.into(),
             netmask: mask.into(),
         });
-        assert_eq!(routes_to_cidrs(&routes), ["192.0.2.0/24", "192.0.2.9/32"]);
+        assert_eq!(
+            Vec::from_iter(routes_to_cidrs(&routes)),
+            ["192.0.2.0/24", "192.0.2.9/32"]
+        );
+    }
+
+    #[test]
+    fn empty_profile_keeps_fixed_hosts_and_distinct_ipv4_dns_routes() {
+        let gateway = Ipv4Addr::new(192, 0, 2, 1);
+        let (fixed, _) = campus_routes_and_dns(&[], &[], gateway);
+        assert_eq!(
+            fixed,
+            [
+                "172.19.0.192/32",
+                "172.19.0.200/32",
+                "172.20.63.226/32",
+                "222.243.204.25/32",
+            ]
+        );
+        let servers = [
+            "192.0.2.53",
+            "172.19.0.192",
+            "192.0.2.53",
+            "2001:db8::1",
+            "not-an-ip",
+            "0.0.0.0",
+            "127.0.0.1",
+            "224.0.0.1",
+            "255.255.255.255",
+            "192.0.2.1",
+        ]
+        .map(String::from);
+        let (routes, dns) = campus_routes_and_dns(&[], &servers, gateway);
+        assert_eq!(dns, [Ipv4Addr::new(192, 0, 2, 53), REQUIRED_TARGETS[0]]);
+        assert_eq!(routes.len(), 5);
+        assert!(fixed.iter().all(|route| routes.contains(route)));
+        assert!(routes.contains(&"192.0.2.53/32".to_owned()));
+    }
+
+    #[test]
+    fn profile_hosts_overlap_fixed_and_dns_but_never_duplicate_the_gateway_pin() {
+        let profile =
+            ["172.19.0.200", "192.0.2.53", "192.0.2.1", "10.1.2.3"].map(|ip| ProfileRoute {
+                address: ip.into(),
+                netmask: "255.255.255.255".into(),
+            });
+        let (routes, _) = campus_routes_and_dns(
+            &profile,
+            &["192.0.2.53".into()],
+            Ipv4Addr::new(192, 0, 2, 1),
+        );
+        assert_eq!(routes.len(), 6);
+        assert!(routes.contains(&"10.1.2.3/32".to_owned()));
+        assert!(!routes.contains(&"192.0.2.1/32".to_owned()));
+    }
+
+    #[test]
+    fn heartbeat_retries_are_capped_and_success_restores_normal_delay() {
+        assert_eq!(
+            [0, 1, 2, 3, u32::MAX, 0].map(|n| heartbeat_delay(n).as_secs()),
+            [60, 10, 20, 30, 30, 60]
+        );
     }
 }

@@ -17,9 +17,20 @@
 | --- | --- | --- |
 | Windows x64 | `huse-vpn-gui-windows-x64.zip` | 完整解压，保留 `huse_vpn.exe` 同目录的 `huse_vpn_ffi.dll`。连接前另备可信的 x64 `wintun.dll` 放在同一目录，以管理员身份运行 `huse_vpn.exe`。 |
 | Android arm64-v8a | `huse-vpn-gui-android-arm64-v8a.apk` | 在 64 位 ARM 设备上安装 APK，首次连接时确认系统 VPN 授权。当前使用调试签名，不同构建之间可能无法覆盖安装。 |
-| Linux x64 | `huse-vpn-gui-linux-x64.tar.gz` | 需要 GTK 3 和 libsecret。完整解压后运行 `./bundle/huse_vpn`，保留同目录的 `huse-vpn` 命令行工具。连接所需的 TUN 和路由权限见下文。 |
+| Linux x64 | `huse-vpn-gui-linux-x64.tar.gz` | 安装下方运行依赖，完整解压后运行 `./bundle/huse_vpn`，保留同目录的 `huse-vpn` 命令行工具。连接所需的 TUN 和路由权限见下文。 |
 
 [App Release](https://github.com/One-HuaJi/husevpn/actions/workflows/app-release.yml) 在推送 `app-v*` 标签时构建并发布三端成品；手动选择分支运行只生成 **Artifacts**，不创建 Release。
+
+### Linux 图形客户端运行依赖
+
+在最小安装的 Ubuntu、Debian 或 WSL2（需有可用的图形环境，如 WSLg）中，运行预编译的 GUI 前先安装：
+
+```bash
+sudo apt update
+sudo apt install libgles2 libgtk-3-0 libsecret-1-0 iproute2 fonts-noto-cjk
+```
+
+Flutter 引擎会动态加载 `libgles2` 提供的 `libGLESv2.so.2`。`libgtk-3-0` 和 `libsecret-1-0` 分别用于图形界面和凭据存储，`iproute2` 提供配置路由的 `ip` 命令，`fonts-noto-cjk` 可避免中文显示为方块。
 
 ### `app-v0.1.1` 修复要点
 
@@ -60,8 +71,8 @@ sudo ./target/release/huse-vpn --gateway "$gateway" --user "$account"
 
 `sudo` 可能过滤环境变量。程序还会调用 `ip` 配置路由，只给主程序设置 `CAP_NET_ADMIN` 并不保证子进程有相应权限。
 
-- **路由**：保留网关当前出口，添加 `/32` 防回环路由；只接受连续掩码的非默认 IPv4 路由。与已有路由冲突时停止配置，不覆盖原路由。
-- **DNS**：优先使用网关下发的域名后缀，缺省为 `huse.cn`。分域配置失败时会提示，此时部分校内域名可能无法解析。
+- **路由**：保留网关当前出口，添加 `/32` 防回环路由。将网关下发的非默认、连续掩码 IPv4 路由与 4 条内置校内主机路由、有效 IPv4 DNS 服务器的 `/32` 路由去重合并。即使网关路由列表为空也可连接。与已有路由冲突时停止配置，不覆盖原路由。
+- **DNS**：优先使用网关下发的域名后缀，缺省为 `huse.cn`。如果 `resolvectl` 不可用或 `systemd-resolved` 未运行，客户端仅发出警告，隧道和路由继续工作，但 `jw.huse.cn` 等校内域名可能无法解析。
 - **退出**：按 `Ctrl+C` 或发送 `SIGTERM`，程序会尝试撤销本次路由和分域 DNS。强制终止或断电可能留下网关主机路由。
 
 ## 平台与接口

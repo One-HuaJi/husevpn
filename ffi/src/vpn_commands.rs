@@ -1,10 +1,10 @@
 use crate::proxy_bypass::ProxyBypass;
 use huse_vpn_core::sac::{notify_safeupdate_via, SacClient, SacDiagnostics};
 use huse_vpn_core::tunnel::run_target_tunnel_with_setup;
-use huse_vpn_core::{error::diagnostic_error, vpn_debug};
+use huse_vpn_core::{error::diagnostic_error, vpn_debug, REQUIRED_TARGETS};
 use serde::Serialize;
 use std::collections::BTreeSet;
-use std::net::{Ipv4Addr, SocketAddr};
+use std::net::SocketAddr;
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Command;
@@ -14,15 +14,6 @@ use std::time::Duration;
 use zeroize::Zeroizing;
 
 const SERVER: &str = "222.243.204.22:6443";
-// The gateway's current service list includes these two fixed campus web
-// endpoints in addition to the two HUSE DNS answers used by the UI. Keep the
-// list target-scoped to preserve the current default route.
-const REQUIRED_TARGETS: [Ipv4Addr; 4] = [
-    Ipv4Addr::new(172, 19, 0, 192),
-    Ipv4Addr::new(172, 19, 0, 200),
-    Ipv4Addr::new(172, 20, 63, 226),
-    Ipv4Addr::new(222, 243, 204, 25),
-];
 
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 

@@ -5,6 +5,7 @@ import 'dart:ffi' as ffi;
 import 'dart:math' show max;
 
 import 'package:ffi/ffi.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
 
 /// Public, platform-neutral tunnel state used by the UI.
@@ -125,10 +126,14 @@ String _failureReason(String code, String detail) {
   }
   if (reason.contains('原生认证启动失败')) return '无法启动校园网认证，请重新启动应用';
   if (reason.contains('隧道启动失败')) return '无法启动 VPN 隧道，请检查系统权限';
-  if (reason.contains('certificate') || reason.contains('spki')) {
+  if (code == 'certificate_error' ||
+      reason.contains('certificate') ||
+      reason.contains('spki')) {
     return '校园网安全证书验证失败';
   }
-  if (reason.contains('network i/o') || reason.contains('no physical ipv4')) {
+  if (code == 'network_error' ||
+      reason.contains('network i/o') ||
+      reason.contains('no physical ipv4')) {
     return '网络不可用，请检查网络连接';
   }
   if (reason.contains('找不到 wintun.dll')) return '缺少 Wintun 网络组件';
@@ -164,6 +169,10 @@ String _failureReason(String code, String detail) {
     'dll_missing' => '缺少 Windows VPN 组件，请重新安装',
     'cli_missing' => '未找到 huse-vpn，请检查安装是否完整',
     'cli_start' => '无法启动 huse-vpn，请检查执行权限',
+    'tun_unavailable' => '无法打开 /dev/net/tun，请检查 TUN 设备和访问权限',
+    'network_permission' => '缺少网络管理权限（CAP_NET_ADMIN）',
+    'ip_missing' => '未找到 ip 命令，请安装 iproute2',
+    'no_routes' => '网关未返回可用的校内路由',
     'cli_exit' => 'VPN 进程已退出，请检查网络和系统权限',
     'unsupported_platform' => '当前平台暂不支持 VPN 连接',
     'timeout' => '连接超时，请检查网络后重试',
@@ -400,9 +409,48 @@ class LinuxVpnBridge extends VpnBridge {
     }
   }
 
+  // Keep only an allowlisted code. Warnings and retry diagnostics aren't fatal.
+  @visibleForTesting
+  static String? classifyError(String line) {
+    final text = line.toLowerCase();
+    if (!text.startsWith('error:') &&
+        !text.startsWith('rtnetlink answers:') &&
+        !text.startsWith('ip:')) {
+      return null;
+    }
+    if (text.contains('/dev/net/tun')) return 'tun_unavailable';
+    if (text.contains('operation not permitted') ||
+        text.contains('permission denied') ||
+        text.contains('cap_net_admin') ||
+        RegExp(r'\(os error (1|13)\)').hasMatch(text)) {
+      return 'network_permission';
+    }
+    if (text.contains('tunsetiff')) return 'tun_error';
+    if (RegExp(r'\bip\b').hasMatch(text) &&
+        (text.contains('no such file') ||
+            text.contains('not found') ||
+            text.contains('(os error 2)'))) {
+      return 'ip_missing';
+    }
+    if (text.contains('no usable campus routes')) return 'no_routes';
+    if (text.contains('timed out') || text.contains('timeout')) {
+      return 'timeout';
+    }
+    if (text.contains('certificate') || text.contains('spki')) {
+      return 'certificate_error';
+    }
+    if (RegExp(r'\btls\b').hasMatch(text)) return 'tls_error';
+    if (text.contains('network i/o')) return 'network_error';
+    if (text.startsWith('error: sac login failed')) return 'sac_error';
+    if (text.startsWith('error: session')) return 'session_error';
+    if (text.startsWith('error: nc ')) return 'nc_error';
+    if (text.contains('route') || text.contains('`ip ')) return 'route_error';
+    return null;
+  }
+
   Future<void> _watch(Process process) async {
     // The CLI writes progress to stderr. Drain both pipes, never log raw lines.
-    String failure = 'cli_exit';
+    String? failure;
     try {
       await Future.wait<void>([
         process.stdout.drain<void>(),
@@ -415,20 +463,17 @@ class LinuxVpnBridge extends VpnBridge {
                 r'^\[4/4\] Configuring huse-vpn0 \((\d+) routes\)',
               ).firstMatch(line);
               if (ready != null) _routes = int.tryParse(ready[1]!);
-              if (line.startsWith('error: SAC login failed')) {
-                failure = 'sac_error';
-              }
-              if (line.startsWith('error: session')) failure = 'session_error';
-              if (line.startsWith('error: NC ')) failure = 'nc_error';
+              // ip may report EPERM before the CLI prints a generic exit status.
+              failure ??= classifyError(line);
             }),
       ]);
     } on IOException {
-      failure = 'cli_exit';
+      // Keep any known cause even if a pipe closes unexpectedly.
     }
     final code = await process.exitCode;
     if (!identical(_process, process)) return;
     _process = null;
-    _state = code == 0 ? _idle : VpnSnapshot.failure(failure);
+    _state = code == 0 ? _idle : VpnSnapshot.failure(failure ?? 'cli_exit');
   }
 
   @override

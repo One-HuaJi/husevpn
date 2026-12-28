@@ -99,19 +99,14 @@ impl LinuxRouteGuard {
         }
 
         if !config.dns_servers.is_empty() {
-            guard.dns_configured = configure_split_dns(config);
-            if !guard.dns_configured {
-                eprintln!("warning: split DNS unavailable; check systemd-resolved and DNS suffix");
-            }
+            guard.dns_configured = configure_split_dns(config, run_resolvectl);
         }
         Ok(guard)
     }
 
     pub fn cleanup(&mut self) {
         if self.dns_configured {
-            let _ = net_command("resolvectl")
-                .args(["revert", &self.if_name])
-                .status();
+            run_resolvectl("revert", &self.if_name, &[]);
             self.dns_configured = false;
         }
         for cidr in self.routes.drain(..) {
@@ -219,25 +214,35 @@ fn valid_split_domain(domain: &str) -> bool {
     })
 }
 
-fn configure_split_dns(config: &LinuxTunnelConfig) -> bool {
+// A missing or inactive systemd-resolved must not abort routing or cleanup.
+fn run_resolvectl(action: &str, name: &str, args: &[String]) -> bool {
+    let ok = net_command("resolvectl")
+        .args([action, name])
+        .args(args)
+        .output()
+        .is_ok_and(|output| output.status.success());
+    if !ok {
+        eprintln!("warning: resolvectl {action} failed for split DNS; check systemd-resolved");
+    }
+    ok
+}
+
+fn configure_split_dns(
+    config: &LinuxTunnelConfig,
+    mut run: impl FnMut(&str, &str, &[String]) -> bool,
+) -> bool {
     let name = &config.if_name;
     if config.dns_domains.is_empty() || !config.dns_domains.iter().all(|d| valid_split_domain(d)) {
+        eprintln!("warning: split DNS unavailable; invalid DNS suffix");
         return false;
     }
     // Set scope before adding servers, so a partial failure never installs global DNS.
-    let run = |action: &str, args: &[String]| {
-        net_command("resolvectl")
-            .args([action, name])
-            .args(args)
-            .status()
-            .is_ok_and(|s| s.success())
-    };
-    let servers: Vec<_> = config.dns_servers.iter().map(ToString::to_string).collect();
-    if !run("default-route", &["no".into()]) {
+    if !run("default-route", name, &["no".into()]) {
         return false;
     }
-    if !run("domain", &config.dns_domains) || !run("dns", &servers) {
-        run("revert", &[]);
+    let servers: Vec<_> = config.dns_servers.iter().map(ToString::to_string).collect();
+    if !run("domain", name, &config.dns_domains) || !run("dns", name, &servers) {
+        run("revert", name, &[]);
         return false;
     }
     true
@@ -269,6 +274,27 @@ mod tests {
         assert!(valid_split_domain("~huse.cn"));
         for domain in ["~.", "~", "~~.", "~a..b", "--help", "huse.cn"] {
             assert!(!valid_split_domain(domain));
+        }
+    }
+
+    #[test]
+    fn split_dns_failure_stops_setup_and_reverts_only_partial_changes() {
+        let config = LinuxTunnelConfig {
+            dns_servers: vec![Ipv4Addr::new(192, 0, 2, 53)],
+            ..Default::default()
+        };
+        for (failed, expected) in [
+            ("default-route", &["default-route"][..]),
+            ("domain", &["default-route", "domain", "revert"]),
+            ("dns", &["default-route", "domain", "dns", "revert"]),
+        ] {
+            let mut actions = Vec::new();
+            let configured = configure_split_dns(&config, |action, _, _| {
+                actions.push(action.to_owned());
+                action != failed && action != "revert"
+            });
+            assert!(!configured);
+            assert_eq!(actions, expected);
         }
     }
 }

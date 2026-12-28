@@ -6,7 +6,7 @@ use huse_vpn_core::nc::NcAuthReply;
 use huse_vpn_core::sac::{notify_safeupdate, SacClient, SacDiagnostics};
 use huse_vpn_core::tls::RawTlsClient;
 use huse_vpn_core::tunnel_android::run_android_tunnel;
-use huse_vpn_core::{error::diagnostic_error, vpn_debug};
+use huse_vpn_core::{error::diagnostic_error, vpn_debug, REQUIRED_TARGETS};
 use jni::objects::{JObject, JString};
 use jni::sys::{jint, jstring};
 use jni::JNIEnv;
@@ -48,12 +48,6 @@ fn ffi_guard<T>(fallback: impl FnOnce() -> T, body: impl FnOnce() -> T) -> T {
         Err(_) => fallback(),
     }
 }
-const REQUIRED_TARGETS: [Ipv4Addr; 4] = [
-    Ipv4Addr::new(172, 19, 0, 192),
-    Ipv4Addr::new(172, 19, 0, 200),
-    Ipv4Addr::new(172, 20, 63, 226),
-    Ipv4Addr::new(222, 243, 204, 25),
-];
 
 /// Deadline for a single setup step (SAC login, TLS connect, NC handshake).
 /// Bounds worst-case connect time so a stalled Gateway always ends in a
